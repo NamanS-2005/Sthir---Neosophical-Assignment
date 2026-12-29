@@ -61,7 +61,7 @@ class Booking(models.Model):
     status = models.CharField(max_length=12, choices=Status.choices)
     amount = models.DecimalField(max_digits=7, decimal_places=2)
     created_at = models.DateTimeField(default=timezone.now)
-    stripe_checkout_id = models.CharField(max_length=255, null=True, unique=True)
+    payment_link_id = models.CharField(max_length=255, null=True, unique=True)
     checkout_url = models.URLField(max_length=1000, blank=True)
 
     class Meta:

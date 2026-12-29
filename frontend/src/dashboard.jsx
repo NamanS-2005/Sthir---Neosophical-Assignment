@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, ArrowRight, CalendarDays, Camera, MapPin, Plus, UploadCloud } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CalendarDays, Camera, Github, MapPin, Plus, UploadCloud } from 'lucide-react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, uploadImage } from './api'
 import { useAuth } from './auth'
@@ -51,6 +51,7 @@ function Profile() {
   return (
     <form className="surface form profile-form" onSubmit={save}>
       <h2>Edit profile</h2>
+      {user.github_id && <p className="profile-account muted"><Github size={16} /> Signed in with GitHub · Account ID {user.github_id}</p>}
       {notice && <Notice success={notice.success}>{notice.text}</Notice>}
       <fieldset disabled={busy}>
         <div className="avatar-editor">
@@ -73,32 +74,37 @@ function Profile() {
   )
 }
 
-function AttendeeDashboard({ tab, paymentResult }) {
+function AttendeeDashboard({ tab, paymentResult, returnedBooking }) {
   const [period, setPeriod] = useState('active')
   const [working, setWorking] = useState(null)
   const [error, setError] = useState('')
+  const [payment, setPayment] = useState(null)
   const resource = useResource((signal) => api('/bookings/', { auth: true, signal }), [])
   const list = resource.value?.filter((booking) => booking.period === period) || []
   const reload = resource.reload
 
   useEffect(() => {
-    if (paymentResult !== 'returned') return
-    let checks = 0
-    const timer = setInterval(() => {
+    if (paymentResult !== 'returned' || !/^\d+$/.test(returnedBooking || '')) return
+    const controller = new AbortController()
+    api('/bookings/' + returnedBooking + '/payment-status/', {
+      auth: true, method: 'POST', signal: controller.signal,
+    }).then((booking) => {
+      if (controller.signal.aborted) return
+      setPayment(booking.status)
       reload()
-      checks += 1
-      if (checks >= 4) clearInterval(timer)
-    }, 2500)
-    return () => clearInterval(timer)
-  }, [paymentResult])
+    }).catch((failure) => {
+      if (!controller.signal.aborted) setError(failure.message)
+    })
+    return () => controller.abort()
+  }, [paymentResult, returnedBooking])
 
-  async function resume(id) {
+  async function checkPayment(id) {
     setWorking(id)
     setError('')
     try {
-      const response = await api('/bookings/' + id + '/checkout/', { auth: true, method: 'POST' })
-      if (response.checkout_url) window.location.assign(response.checkout_url)
-      else resource.reload()
+      const booking = await api('/bookings/' + id + '/payment-status/', { auth: true, method: 'POST' })
+      setPayment(booking.status)
+      resource.reload()
     } catch (failure) {
       setError(failure.message)
     } finally {
@@ -116,8 +122,11 @@ function AttendeeDashboard({ tab, paymentResult }) {
             <button type="button" key={key} className="pill" aria-pressed={period === key} onClick={() => setPeriod(key)}>{title}</button>)}
         </div>
       </div>
-      {paymentResult === 'returned' && <Notice success>Checkout complete. Your booking status updates when Stripe verifies the payment. <button type="button" className="text-button" onClick={resource.reload}>Refresh status</button></Notice>}
-      {paymentResult === 'cancelled' && <Notice>Checkout was closed. You can resume payment while your reservation is held.</Notice>}
+      {(payment || (paymentResult === 'returned' && returnedBooking)) && !error && (
+        payment === 'confirmed' ? <Notice success>Razorpay confirmed your payment. Your spot is booked.</Notice>
+          : payment === 'expired' ? <Notice>Your Razorpay checkout has closed. You can reserve another spot from the session page.</Notice>
+            : <p className="muted">{payment === 'pending' ? 'Razorpay has not confirmed payment yet.' : 'Checking your payment with Razorpay…'}</p>
+      )}
       {error && <Notice>{error}</Notice>}
       {resource.error && <LoadError resource={resource} />}
       {resource.pending && !resource.value && <Busy label="Loading bookings…" />}
@@ -130,9 +139,10 @@ function AttendeeDashboard({ tab, paymentResult }) {
               <p><MapPin size={15} /> {booking.location}</p>
             </div>
             <div className="row-actions"><Status status={booking.status} />
-              {booking.status === 'pending' && period === 'active' && (
-                <button type="button" className="button button-primary" disabled={working !== null} onClick={() => resume(booking.id)}>{working === booking.id ? 'Opening…' : 'Resume checkout'} <ArrowRight size={16} /></button>
-              )}
+              {booking.status === 'pending' && <>
+                <button type="button" className="button button-primary" disabled={working !== null} onClick={() => checkPayment(booking.id)}>{working === booking.id ? 'Checking…' : 'Check payment status'}</button>
+                {period === 'active' && <Link className="button" to={'/sessions/' + booking.session_id}>Resume checkout <ArrowRight size={16} /></Link>}
+              </>}
             </div>
           </article>
         ))}</div>
@@ -224,7 +234,7 @@ function CreatorSessions() {
 }
 
 export function Dashboard() {
-  const { user } = useAuth()
+  const { user, config } = useAuth()
   const [params] = useSearchParams()
   const creator = user.role === 'creator'
   const tabs = creator ? [['sessions', 'My sessions'], ['bookings', 'Bookings'], ['profile', 'Profile']]
@@ -237,11 +247,14 @@ export function Dashboard() {
         <div><p className="kicker">{creator ? 'Creator dashboard' : 'Attendee dashboard'}</p><h1>Hello, {user.display_name.split(' ')[0]}.</h1></div>
         <Avatar user={user} large />
       </div>
+      {config?.demo && !user.github_id && (
+        <div className="demo-account muted">You’re using a local demo account. {config.github && <Link className="text-button" to={creator ? '/creator/sign-in' : '/attendee/sign-in'}>Use my GitHub account</Link>}</div>
+      )}
       <nav className="dashboard-nav" aria-label="Dashboard sections">
         {tabs.map(([key, label]) => <Link key={key} to={base + '?tab=' + key} aria-current={key === selected ? 'page' : undefined}>{label}</Link>)}
       </nav>
       {creator ? (selected === 'profile' ? <Profile /> : selected === 'bookings' ? <CreatorBookings /> : <CreatorSessions />)
-        : <AttendeeDashboard tab={selected} paymentResult={params.get('payment')} />}
+        : <AttendeeDashboard tab={selected} paymentResult={params.get('payment')} returnedBooking={params.get('booking')} />}
     </div>
   )
 }
@@ -302,8 +315,8 @@ function Editor({ existing }) {
           <label>Duration (minutes)<input type="number" name="duration_minutes" min="5" max="480" required disabled={reserved} defaultValue={existing?.duration_minutes || 45} />{issue('duration_minutes')}</label>
           <label>Capacity<input type="number" name="capacity" min={Math.max(1, (existing?.capacity || 0) - (existing?.seats_left || 0))} max="1000" required defaultValue={existing?.capacity || 12} />{issue('capacity')}</label>
           <label>Location<input name="location" required maxLength={160} disabled={reserved} defaultValue={existing?.location} placeholder="Live online or venue name" />{issue('location')}</label>
-          <label>Price (USD)<input type="number" name="price" min="0" max="99999.99" step="0.01" required disabled={reserved || !config?.payments} defaultValue={existing?.price || '0.00'} />
-            {!config?.payments && <small className="muted">Stripe test mode is required for paid sessions.</small>}{issue('price')}</label>
+          <label>Price (INR)<input type="number" name="price" min="0" max="99999.99" step="0.01" required disabled={reserved || !config?.payments} defaultValue={existing?.price || '0.00'} />
+            {!config?.payments && <small className="muted">Razorpay Test Mode is required for paid sessions.</small>}{issue('price')}</label>
         </div>
         {reserved && <p className="muted">Schedule, location and price are locked once a spot is reserved.</p>}
         <div className="cover-editor">

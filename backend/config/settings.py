@@ -76,12 +76,17 @@ SIMPLE_JWT = {
     "BLACKLIST_AFTER_ROTATION": True,
 }
 
-GITHUB_CLIENT_ID = os.getenv("GITHUB_CLIENT_ID", "")
-GITHUB_CLIENT_SECRET = os.getenv("GITHUB_CLIENT_SECRET", "")
+GITHUB_CLIENT_ID = os.getenv("GITHUB_CLIENT_ID", "").strip()
+GITHUB_CLIENT_SECRET = os.getenv("GITHUB_CLIENT_SECRET", "").strip()
+GITHUB_ENABLED = bool(GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET)
 GITHUB_CREATOR_IDS = set(os.getenv("GITHUB_CREATOR_IDS", "").replace(" ", "").split(",")) - {""}
-STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY", "")
-STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET", "")
-STRIPE_ENABLED = STRIPE_SECRET_KEY.startswith(("sk_test_", "rk_test_")) and bool(STRIPE_WEBHOOK_SECRET)
+RAZORPAY_KEY_ID = os.getenv("RAZORPAY_KEY_ID", "").strip()
+RAZORPAY_KEY_SECRET = os.getenv("RAZORPAY_KEY_SECRET", "").strip()
+RAZORPAY_WEBHOOK_SECRET = os.getenv("RAZORPAY_WEBHOOK_SECRET", "").strip()
+RAZORPAY_ENABLED = (
+    RAZORPAY_KEY_ID.startswith("rzp_test_") and bool(RAZORPAY_KEY_SECRET)
+    and (LOCAL_ORIGIN or bool(RAZORPAY_WEBHOOK_SECRET))
+)
 MINIO_ENDPOINT = os.getenv("MINIO_ENDPOINT", "localhost:9000")
 MINIO_ROOT_USER = os.getenv("MINIO_ROOT_USER", "local-minio")
 MINIO_ROOT_PASSWORD = os.getenv("MINIO_ROOT_PASSWORD", "local-minio-password")

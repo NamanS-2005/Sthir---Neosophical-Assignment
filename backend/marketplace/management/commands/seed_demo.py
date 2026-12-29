@@ -41,14 +41,25 @@ class Command(BaseCommand):
         attendee, created = User.objects.get_or_create(username="demo-user", defaults={
             "display_name": "Jamie Lee", "role": User.Role.USER, "password": "!",
         })
+        base = (timezone.now() + timedelta(hours=2)).replace(minute=0, second=0, microsecond=0)
+        paid_sample, _ = Session.objects.get_or_create(
+            creator=hosts["Maya Chen"], title="Evening Sound Bath",
+            defaults={
+                "category": Session.Category.SOUND, "starts_at": base + timedelta(hours=20),
+                "duration_minutes": 50, "capacity": 16, "location": "Live online", "price": Decimal("499.00"),
+                "description": "Bring a blanket and settle in for a guided evening practice with singing bowls.",
+            },
+        )
+        if paid_sample.price == Decimal("18.00") and not paid_sample.bookings.exists():
+            paid_sample.price = Decimal("499.00")
+            paid_sample.save(update_fields=["price"])
         if not created:
             return
-        base = (timezone.now() + timedelta(hours=2)).replace(minute=0, second=0, microsecond=0)
         for title, category, days, minutes, capacity, location, host, description in SESSIONS:
             Session.objects.create(
                 creator=hosts[host], title=title, category=category, starts_at=base + timedelta(days=days),
                 duration_minutes=minutes, capacity=capacity, location=location, description=description,
-                price=Decimal("18.00") if settings.STRIPE_ENABLED and title == "Restorative Sound Bath" else 0,
+                price=0,
             )
         past = Session.objects.create(
             creator=hosts["Maya Chen"], title="An Evening of Stillness", category="meditation",

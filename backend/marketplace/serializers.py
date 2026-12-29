@@ -21,8 +21,8 @@ class ProfileSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ("id", "display_name", "avatar", "role")
-        read_only_fields = ("id", "role")
+        fields = ("id", "display_name", "avatar", "role", "github_id")
+        read_only_fields = ("id", "role", "github_id")
 
     def validate_avatar(self, value):
         return owned_image(value, self.context["request"].user, "avatar")
@@ -54,15 +54,15 @@ class SessionSerializer(serializers.ModelSerializer):
         now = timezone.now()
         return (
             not obj.archived and obj.starts_at > now and obj.capacity > obj.occupied
-            and (obj.price == 0 or (settings.STRIPE_ENABLED and obj.starts_at > now + PAID_BOOKING_LEAD))
+            and (obj.price == 0 or (settings.RAZORPAY_ENABLED and obj.starts_at > now + PAID_BOOKING_LEAD))
         )
 
     def validate_cover(self, value):
         return owned_image(value, self.context["request"].user, "cover")
 
     def validate_price(self, value):
-        if value < 0 or 0 < value < Decimal("0.50"):
-            raise serializers.ValidationError("Enter 0 for a free session, or at least $0.50.")
+        if value < 0 or 0 < value < Decimal("1.00"):
+            raise serializers.ValidationError("Enter 0 for a free session, or at least ₹1.")
         return value
 
     def validate(self, attrs):

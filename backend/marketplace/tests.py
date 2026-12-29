@@ -1,12 +1,11 @@
 import hashlib
 import hmac
 import json
-import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from decimal import Decimal
 from threading import Barrier
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -35,6 +34,15 @@ def authenticated(user):
     api = APIClient()
     api.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(user).access_token}")
     return api
+
+
+def begin_github(browser, portal, action, **params):
+    response = browser.get("/api/auth/github/", {"portal": portal, "action": action, **params})
+    return parse_qs(urlsplit(response.url).query)
+
+
+def finish_github(browser, query, **params):
+    return browser.get("/api/auth/github/callback/", {"code": "sample", "state": query["state"][0], **params})
 
 
 @override_settings(CACHES=TEST_CACHE)
@@ -117,60 +125,170 @@ class MarketplaceTests(TestCase):
         browser.post("/api/auth/logout/", HTTP_X_CSRFTOKEN=csrf)
         self.assertEqual(browser.post("/api/auth/refresh/", HTTP_X_CSRFTOKEN=csrf).status_code, 401)
 
-    @override_settings(GITHUB_CLIENT_ID="test-id", GITHUB_CLIENT_SECRET="test-secret", GITHUB_CREATOR_IDS={"42"})
+    @override_settings(PUBLIC_ORIGIN="http://testserver", GITHUB_ENABLED=True, GITHUB_CLIENT_ID="test-id", GITHUB_CLIENT_SECRET="test-secret", GITHUB_CREATOR_IDS={"42"})
     @patch("marketplace.authentication.requests.get")
     @patch("marketplace.authentication.requests.post")
-    def test_oauth_callback_uses_provider_identity_and_validates_state(self, exchange, profile):
+    def test_creator_signup_verifies_state_and_creator_can_sign_in(self, exchange, profile):
         exchange.return_value.json.return_value = {"access_token": "test-provider-token"}
         profile.return_value.json.return_value = {"id": 42, "login": "maya", "name": "Maya"}
         browser = Client()
-        start_path = "/api/auth/github/?next=/sessions/123"
-        callback = "/api/auth/github/callback/"
-        browser.get(start_path)
-        response = browser.get(callback, {"code": "sample", "state": "incorrect"})
-        self.assertEqual(response.url, "/sign-in?error=github_state")
+        query = begin_github(browser, "creator", "sign-up")
+        response = finish_github(browser, query, state="incorrect")
+        self.assertEqual(response.url, "/creator/sign-up?error=github_state")
         exchange.assert_not_called()
-        query = parse_qs(urlsplit(browser.get(start_path).url).query)
+        query = begin_github(browser, "creator", "sign-up")
         self.assertEqual(query["code_challenge_method"], ["S256"])
-        response = browser.get(callback, {"code": "sample", "state": query["state"][0]})
-        self.assertEqual(response.url, "/sessions/123")
-        self.assertEqual(User.objects.get(github_id=42).role, User.Role.CREATOR)
+        self.assertEqual(query["prompt"], ["select_account"])
+        response = finish_github(browser, query, portal="attendee", action="sign-in")
+        self.assertEqual(response.url, "/creator")
+        creator = User.objects.get(github_id=42)
+        self.assertEqual(creator.role, User.Role.CREATOR)
         self.assertTrue(response.cookies["stillpoint_refresh"]["httponly"])
         self.assertIn("code_verifier", exchange.call_args.kwargs["data"])
+        self.assertEqual(authenticated(creator).get("/api/creator/sessions/").status_code, 200)
+        self.assertEqual(authenticated(creator).post(f"/api/sessions/{self.session.pk}/book/").status_code, 403)
+        response = finish_github(browser, begin_github(browser, "creator", "sign-in"))
+        self.assertEqual(response.url, "/creator")
+        self.assertIn("stillpoint_refresh", response.cookies)
 
-    @override_settings(STRIPE_ENABLED=True, STRIPE_WEBHOOK_SECRET="whsec_test")
-    @patch("marketplace.payments.stripe_client")
-    def test_stripe_checkout_and_signed_webhook(self, stripe_client):
-        checkout = Mock(id="cs_test_checkout", url="https://checkout.stripe.com/test")
-        stripe_client.return_value.v1.checkout.sessions.create.return_value = checkout
+    @override_settings(PUBLIC_ORIGIN="http://testserver", GITHUB_ENABLED=True, GITHUB_CREATOR_IDS=set())
+    @patch("marketplace.authentication.requests.get")
+    @patch("marketplace.authentication.requests.post")
+    def test_attendee_signin_requires_signup_and_preserves_account_role(self, exchange, profile):
+        exchange.return_value.json.return_value = {"access_token": "test-provider-token"}
+        profile.return_value.json.return_value = {"id": 43, "login": "guest", "name": "Guest"}
+        browser = Client()
+        response = finish_github(browser, begin_github(browser, "attendee", "sign-in", next="/sessions/123"))
+        self.assertEqual(response.url, "/attendee/sign-in?error=account_missing&next=%2Fsessions%2F123")
+        self.assertFalse(User.objects.filter(github_id=43).exists())
+        self.assertNotIn("stillpoint_refresh", response.cookies)
+
+        response = finish_github(browser, begin_github(browser, "attendee", "sign-up", next="/sessions/123"))
+        self.assertEqual(response.url, "/sessions/123")
+        attendee = User.objects.get(github_id=43)
+        self.assertEqual(attendee.role, User.Role.USER)
+        self.assertEqual(authenticated(attendee).get("/api/profile/").data["github_id"], 43)
+        self.assertEqual(authenticated(attendee).get("/api/creator/sessions/").status_code, 403)
+
+        for action in ("sign-in", "sign-up"):
+            response = finish_github(browser, begin_github(browser, "creator", action))
+            self.assertEqual(response.url, f"/creator/{action}?error=account_role_attendee")
+            self.assertNotIn("stillpoint_refresh", response.cookies)
+        repeat_signup = finish_github(browser, begin_github(browser, "attendee", "sign-up"))
+        self.assertEqual(repeat_signup.url, "/attendee/sign-up?error=account_exists")
+        self.assertEqual(User.objects.filter(github_id=43).count(), 1)
+        attendee.refresh_from_db()
+        self.assertEqual(attendee.role, User.Role.USER)
+        response = finish_github(browser, begin_github(browser, "attendee", "sign-in"))
+        self.assertEqual(response.url, "/dashboard")
+        self.assertIn("stillpoint_refresh", response.cookies)
+
+    @override_settings(PUBLIC_ORIGIN="http://testserver", GITHUB_ENABLED=True, GITHUB_CREATOR_IDS={"42"})
+    @patch("marketplace.authentication.requests.get")
+    @patch("marketplace.authentication.requests.post")
+    def test_creator_allowlist_controls_registration_and_explicit_role_changes(self, exchange, profile):
+        exchange.return_value.json.return_value = {"access_token": "test-provider-token"}
+        profile.return_value.json.return_value = {"id": 43, "login": "guest"}
+        browser = Client()
+        response = finish_github(browser, begin_github(browser, "creator", "sign-up"))
+        self.assertEqual(response.url, "/creator/sign-up?error=creator_not_allowed")
+        self.assertFalse(User.objects.filter(github_id=43).exists())
+
+        approved = User.objects.create(github_id=42, username="github-42")
+        profile.return_value.json.return_value = {"id": 42, "login": "approved"}
+        response = finish_github(browser, begin_github(browser, "creator", "sign-in"))
+        self.assertEqual(response.url, "/creator/sign-in?error=account_role_attendee")
+        approved.refresh_from_db()
+        self.assertEqual(approved.role, User.Role.USER)
+        response = finish_github(browser, begin_github(browser, "creator", "sign-up"))
+        self.assertEqual(response.url, "/creator")
+        approved.refresh_from_db()
+        self.assertEqual(approved.role, User.Role.CREATOR)
+
+    @override_settings(PUBLIC_ORIGIN="http://testserver", GITHUB_ENABLED=True, GITHUB_CREATOR_IDS=set())
+    @patch("marketplace.authentication.requests.get")
+    @patch("marketplace.authentication.requests.post")
+    def test_creator_self_registration_when_allowlist_is_empty(self, exchange, profile):
+        exchange.return_value.json.return_value = {"access_token": "test-provider-token"}
+        profile.return_value.json.return_value = {"id": 44, "login": "newcreator"}
+        browser = Client()
+        response = finish_github(browser, begin_github(browser, "creator", "sign-up"))
+        self.assertEqual(response.url, "/creator")
+        self.assertEqual(User.objects.get(github_id=44).role, User.Role.CREATOR)
+
+    @override_settings(PUBLIC_ORIGIN="http://localhost:8080", GITHUB_ENABLED=True)
+    def test_oauth_uses_callback_hostname_before_creating_state(self):
+        browser = Client(HTTP_HOST="127.0.0.1:8080")
+        response = browser.get("/api/auth/github/", {"next": "/sessions/123"})
+        target = urlsplit(response.url)
+        self.assertEqual(target.netloc, "localhost:8080")
+        self.assertEqual(target.path, "/api/auth/github/")
+        self.assertEqual(parse_qs(target.query), {
+            "next": ["/sessions/123"], "portal": ["attendee"], "action": ["sign-in"],
+        })
+        self.assertNotIn("github_oauth", browser.session)
+
+    @override_settings(RAZORPAY_ENABLED=True, RAZORPAY_WEBHOOK_SECRET="test-webhook-secret")
+    @patch("marketplace.payments.requests.request")
+    def test_razorpay_checkout_and_signed_webhook(self, request):
+        link = {"id": "plink_Checkout", "short_url": "https://rzp.io/i/example", "currency": "INR", "amount": 1250}
+
+        def create_link(method, url, **kwargs):
+            self.assertEqual((method, url), ("POST", "https://api.razorpay.com/v1/payment_links"))
+            data = kwargs["json"]
+            self.assertEqual((data["amount"], data["currency"]), (1250, "INR"))
+            self.assertFalse(data["accept_partial"])
+            response = request.return_value
+            response.status_code = 200
+            response.json.return_value = {**link, "reference_id": data["reference_id"]}
+            return response
+
+        request.side_effect = create_link
         self.session.price = Decimal("12.50")
         self.session.save(update_fields=["price"])
         api = authenticated(self.attendee)
         response = api.post(f"/api/sessions/{self.session.pk}/book/")
         self.assertEqual(response.status_code, 201, response.data)
-        self.assertEqual(response.data["checkout_url"], checkout.url)
+        self.assertEqual(response.data["checkout_url"], link["short_url"])
         booking = Booking.objects.get(session=self.session)
         self.assertEqual(booking.status, Booking.Status.PENDING)
 
         event = {
-            "id": "evt_test", "object": "event", "type": "checkout.session.completed", "livemode": False,
-            "data": {"object": {
-                "id": checkout.id, "object": "checkout.session", "metadata": {"booking_id": str(booking.pk)},
-                "client_reference_id": str(booking.pk), "currency": "usd", "amount_total": 1250,
-                "payment_status": "paid",
-            }},
+            "event": "payment_link.paid",
+            "payload": {"payment_link": {"entity": {**link, "status": "paid", "amount_paid": 1250}}},
         }
         payload = json.dumps(event, separators=(",", ":"))
-        timestamp = int(time.time())
-        signature = hmac.new(b"whsec_test", f"{timestamp}.{payload}".encode(), hashlib.sha256).hexdigest()
+        signature = hmac.new(b"test-webhook-secret", payload.encode(), hashlib.sha256).hexdigest()
         path = "/api/payments/webhook/"
         self.assertEqual(self.client.post(path, payload, content_type="application/json").status_code, 400)
         for _ in range(2):
-            response = self.client.post(path, payload, content_type="application/json", HTTP_STRIPE_SIGNATURE=f"t={timestamp},v1={signature}")
+            response = self.client.post(path, payload, content_type="application/json", HTTP_X_RAZORPAY_SIGNATURE=signature)
             self.assertEqual(response.status_code, 200)
         booking.refresh_from_db()
         self.assertEqual(booking.status, Booking.Status.CONFIRMED)
         self.assertEqual(booking.checkout_url, "")
+
+    @override_settings(RAZORPAY_ENABLED=True)
+    @patch("marketplace.payments.razorpay_request")
+    def test_return_checks_owned_checkout_with_razorpay(self, retrieve):
+        booking = Booking.objects.create(
+            session=self.session, user=self.attendee, amount=Decimal("18.00"),
+            status=Booking.Status.PENDING, payment_link_id="plink_Return",
+            checkout_url="https://rzp.io/i/example",
+        )
+        retrieve.return_value = {
+            "id": "plink_Return", "status": "paid",
+            "currency": "INR", "amount": 1800, "amount_paid": 100,
+        }
+        path = f"/api/bookings/{booking.pk}/payment-status/"
+        other = User.objects.create(username="other-payer")
+        self.assertEqual(authenticated(other).post(path).status_code, 404)
+        retrieve.assert_not_called()
+        api = authenticated(self.attendee)
+        self.assertEqual(api.post(path).data["status"], Booking.Status.PENDING)
+        retrieve.return_value["amount_paid"] = 1800
+        self.assertEqual(api.post(path).data["status"], Booking.Status.CONFIRMED)
+        retrieve.assert_called_with("GET", "https://api.razorpay.com/v1/payment_links/plink_Return")
 
 
 class CapacityRaceTest(TransactionTestCase):

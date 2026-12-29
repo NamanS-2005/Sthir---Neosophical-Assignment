@@ -109,8 +109,8 @@ class CreatorSessions(generics.ListCreateAPIView):
         return sessions().filter(creator=self.request.user).order_by("archived", "starts_at", "id")
 
     def perform_create(self, serializer):
-        if serializer.validated_data.get("price", 0) > 0 and not settings.STRIPE_ENABLED:
-            raise ValidationError({"price": "Configure Stripe test mode before publishing paid sessions."})
+        if serializer.validated_data.get("price", 0) > 0 and not settings.RAZORPAY_ENABLED:
+            raise ValidationError({"price": "Configure Razorpay test mode before publishing paid sessions."})
         serializer.save(creator=self.request.user).occupied = 0
 
 
@@ -130,8 +130,8 @@ class CreatorSession(generics.RetrieveUpdateDestroyAPIView):
         if serializer.instance.archived:
             raise Conflict("Archived sessions are read-only.")
         price = serializer.validated_data.get("price", serializer.instance.price)
-        if price > 0 and price != serializer.instance.price and not settings.STRIPE_ENABLED:
-            raise ValidationError({"price": "Configure Stripe test mode before publishing paid sessions."})
+        if price > 0 and price != serializer.instance.price and not settings.RAZORPAY_ENABLED:
+            raise ValidationError({"price": "Configure Razorpay test mode before publishing paid sessions."})
         serializer.save()
 
     @transaction.atomic
@@ -176,7 +176,7 @@ def reserve(user, session_id):
             return existing, False
         if session.bookings.filter(status__in=RESERVED).count() >= session.capacity:
             raise Conflict("This session is sold out.")
-        if session.price > 0 and not settings.STRIPE_ENABLED:
+        if session.price > 0 and not settings.RAZORPAY_ENABLED:
             raise payments.PaymentUnavailable("Paid bookings are currently unavailable.")
         if session.price > 0 and session.starts_at <= timezone.now() + payments.PAID_BOOKING_LEAD:
             raise Conflict("Paid bookings close 35 minutes before the session starts.")
@@ -192,8 +192,10 @@ def reserve(user, session_id):
 def booking_response(booking, created=False):
     checkout = None
     if booking.status == Booking.Status.PENDING:
-        if not settings.STRIPE_ENABLED:
+        if not settings.RAZORPAY_ENABLED:
             raise payments.PaymentUnavailable()
+        if not payments.is_razorpay_link(booking.payment_link_id):
+            raise Conflict("This reservation has no active Razorpay checkout.")
         checkout = booking.checkout_url
     return Response(
         {"booking": BookingSerializer(booking).data, "checkout_url": checkout},
@@ -206,6 +208,10 @@ def booking_response(booking, created=False):
 @throttle_classes([BookingThrottle])
 def book(request, pk):
     booking, created = reserve(request.user, pk)
+    if not created and booking.status == Booking.Status.PENDING:
+        payments.reconcile(booking)
+        if booking.status == Booking.Status.EXPIRED:
+            booking, created = reserve(request.user, pk)
     return booking_response(booking, created)
 
 
@@ -214,9 +220,21 @@ def book(request, pk):
 @throttle_classes([BookingThrottle])
 def resume_checkout(request, pk):
     booking = get_object_or_404(Booking.objects.select_related("session"), pk=pk, user=request.user)
-    if booking.status != Booking.Status.PENDING or booking.session.starts_at <= timezone.now():
+    if booking.status == Booking.Status.EXPIRED or booking.session.starts_at <= timezone.now():
         raise Conflict("This reservation cannot be paid now.")
+    payments.reconcile(booking)
+    if booking.status == Booking.Status.EXPIRED:
+        raise Conflict("This checkout expired. Return to the session to reserve another spot.")
     return booking_response(booking)
+
+
+@api_view(["POST"])
+@permission_classes([Attendee])
+@throttle_classes([BookingThrottle])
+def payment_status(request, pk):
+    booking = get_object_or_404(Booking.objects.select_related("session"), pk=pk, user=request.user)
+    payments.reconcile(booking)
+    return Response(BookingSerializer(booking).data)
 
 
 @api_view(["POST"])

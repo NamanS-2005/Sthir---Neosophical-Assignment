@@ -1,4 +1,4 @@
-# Stillpoint photography
+# Sthir photography
 
 The built-in ImageGen tool created the hero image and the category contact sheet. The final WebP files live alongside this note.
 

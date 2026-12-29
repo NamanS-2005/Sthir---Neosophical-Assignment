@@ -116,8 +116,9 @@ export function Catalog() {
 
 export function SessionDetail() {
   const { id } = useParams()
-  const { user, loading } = useAuth()
+  const { user, loading, config } = useAuth()
   const [booking, setBooking] = useState(null)
+  const [checkoutUrl, setCheckoutUrl] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const resource = useResource((signal) => api('/sessions/' + id + '/', { signal }), [id])
@@ -140,8 +141,8 @@ export function SessionDetail() {
     try {
       const data = await api('/sessions/' + id + '/book/', { method: 'POST', auth: true })
       setBooking(data.booking)
-      if (data.checkout_url) window.location.assign(data.checkout_url)
-      else resource.reload()
+      setCheckoutUrl(data.checkout_url || '')
+      resource.reload()
     } catch (failure) {
       setError(failure.message)
       resource.reload()
@@ -151,7 +152,8 @@ export function SessionDetail() {
   }
 
   const closed = session && new Date(session.starts_at) <= new Date()
-  const buttonText = booking?.status === 'pending' ? 'Continue to checkout' : 'Book now'
+  const isPaid = session && Number(session.price) > 0
+  const buttonText = isPaid ? 'Prepare Razorpay checkout' : 'Book now'
   return (
     <div className="container interior">
       <Link className="back-link" to="/"><ArrowLeft size={16} /> All sessions</Link>
@@ -180,11 +182,21 @@ export function SessionDetail() {
             {booking?.status === 'confirmed' ? <>
               <Notice success>Booking confirmed.</Notice>
               <Link className="button button-primary full-width" to="/dashboard">View my bookings <ArrowRight size={17} /></Link>
+            </> : checkoutUrl ? <>
+              <a className="button button-primary full-width" href={checkoutUrl} target="_blank" rel="noopener noreferrer">
+                Open Razorpay checkout <ArrowRight size={17} />
+              </a>
+              <p className="payment-note"><Link className="text-button" to={'/dashboard?payment=returned&booking=' + booking.id}>Check payment status</Link></p>
             </> : !closed && (session.booking_available || booking?.status === 'pending') ? (
               user?.role === 'creator' ? <p className="muted">Sign in with an attendee account to reserve a spot.</p>
                 : user ? <button className="button button-primary full-width" type="button" disabled={busy} onClick={book}>{busy ? 'Reserving…' : buttonText} <ArrowRight size={17} /></button>
-                  : <Link className="button button-primary full-width" to={'/sign-in?next=' + encodeURIComponent('/sessions/' + id)} aria-disabled={loading || undefined}>Sign in to book <ArrowRight size={17} /></Link>
-            ) : <button className="button full-width" type="button" disabled>{closed ? 'Booking closed' : session.seats_left ? 'Booking unavailable' : 'Sold out'}</button>}
+                  : <Link className="button button-primary full-width" to={'/attendee/sign-in?next=' + encodeURIComponent('/sessions/' + id)} aria-disabled={loading || undefined}>Sign in to book <ArrowRight size={17} /></Link>
+            ) : <button className="button full-width" type="button" disabled>{closed ? 'Booking closed' : session.seats_left ? (isPaid && config?.payments === false ? 'Razorpay checkout unavailable' : 'Booking unavailable') : 'Sold out'}</button>}
+            {isPaid && booking?.status !== 'confirmed' && (
+              <p className="muted payment-note">{config?.payments === false
+                ? (config.demo ? 'Set your Razorpay Test Mode keys in .env to enable checkout.' : 'Test payments are currently unavailable.')
+                : 'Razorpay opens in a new tab in Test Mode. Return here to check payment status.'}</p>
+            )}
           </aside>
         </div>
       </>}

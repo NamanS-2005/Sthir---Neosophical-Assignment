@@ -1,17 +1,18 @@
 import { createRoot } from 'react-dom/client'
 import { useEffect, useState } from 'react'
-import { ArrowLeft, ArrowRight, Github, LayoutDashboard, LogOut } from 'lucide-react'
-import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { ArrowRight, LogOut } from 'lucide-react'
+import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom'
 import '@fontsource-variable/dm-sans'
 import '@fontsource-variable/fraunces'
 import { AuthProvider, useAuth } from './auth'
+import { AuthChoose, AuthPortal } from './auth-pages'
 import { Catalog, SessionDetail } from './catalog'
 import { Dashboard, SessionEditor } from './dashboard'
 import { Avatar, BrowseLink, Busy, Empty, Mark, Notice } from './ui'
 import './styles.css'
 
 function Brand() {
-  return <Link to="/" className="brand" aria-label="Stillpoint home"><Mark /> Stillpoint<span>.</span></Link>
+  return <Link to="/" className="brand" aria-label="Sthir home"><Mark /> Sthir<span>.</span></Link>
 }
 
 function Header() {
@@ -44,7 +45,10 @@ function Header() {
           {user ? <>
             <Link to={dashboard + '?tab=profile'} aria-label="Edit profile"><Avatar user={user} /></Link>
             <button type="button" className="icon-button sign-out" aria-label="Sign out" title="Sign out" disabled={busy} onClick={leave}><LogOut size={18} /></button>
-          </> : <Link to="/sign-in" className="button button-primary sign-in">Sign in <ArrowRight size={16} /></Link>}
+          </> : <>
+            <Link to="/sign-up" className="header-sign-up">Sign up</Link>
+            <Link to="/sign-in" className="button button-primary sign-in">Sign in <ArrowRight size={16} /></Link>
+          </>}
         </div>
       </div>
       {error && <div className="container"><Notice>{error}</Notice></div>}
@@ -52,68 +56,11 @@ function Header() {
   )
 }
 
-const signInErrors = {
-  github_unavailable: 'GitHub sign-in is unavailable in this environment.',
-  github_state: 'The GitHub sign-in was cancelled or expired. Please try again.',
-  github_failed: 'GitHub sign-in could not be completed. Please try again.',
-}
-
-function SignIn() {
-  const { user, config, loading, error: authError, initialize, logInDemo } = useAuth()
-  const [params] = useSearchParams()
-  const [working, setWorking] = useState('')
-  const [error, setError] = useState('')
-  const requestedPath = params.get('next') || ''
-  const next = /^\/sessions\/\d+$/.test(requestedPath) ? requestedPath : ''
-  const navigate = useNavigate()
-
-  async function demo(role) {
-    setWorking(role)
-    setError('')
-    try {
-      const profile = await logInDemo(role)
-      navigate(profile.role === 'creator' ? '/creator' : (next || '/dashboard'), { replace: true })
-    } catch (failure) {
-      setError(failure.message)
-    } finally {
-      setWorking('')
-    }
-  }
-
-  return (
-    <div className="container auth-page">
-      <div className="auth-layout surface">
-        <div className="auth-image" aria-hidden="true" />
-        <div className="auth-content">
-          <Link to="/" className="back-link"><ArrowLeft size={16} /> Back to explore</Link>
-          <Mark />
-          <h1>{user ? 'You’re signed in.' : 'Welcome to Stillpoint.'}</h1>
-          <p className="subtitle">{user ? 'Open your dashboard to manage your activity.' : 'Sign in to reserve a spot or manage the sessions you host.'}</p>
-          {error && <Notice>{error}</Notice>}
-          {!error && signInErrors[params.get('error')] && <Notice>{signInErrors[params.get('error')]}</Notice>}
-          {authError && <Notice>{authError} <button className="text-button" type="button" onClick={initialize}>Try again</button></Notice>}
-          {loading ? <Busy label="Checking sign-in…" /> : user ? <Link className="button button-primary full-width" to={user.role === 'creator' ? '/creator' : (next || '/dashboard')}><LayoutDashboard size={18} /> Continue <ArrowRight size={17} /></Link> : <>
-            {config?.github && <a className="button button-primary full-width" href={'/api/auth/github/?next=' + encodeURIComponent(next || '/dashboard')}><Github size={18} /> Continue with GitHub <ArrowRight size={17} /></a>}
-            {config?.demo && <div className="demo-options">
-              <h2>Try the local demo</h2>
-              <div className="demo-buttons">
-                <button className="button" disabled={!!working} type="button" onClick={() => demo('user')}>{working === 'user' ? 'Signing in…' : 'Demo attendee'}</button>
-                <button className="button" disabled={!!working} type="button" onClick={() => demo('creator')}>{working === 'creator' ? 'Signing in…' : 'Demo creator'}</button>
-              </div>
-            </div>}
-            {config && !config.github && !config.demo && <Notice>Sign-in is currently unavailable.</Notice>}
-          </>}
-        </div>
-      </div>
-    </div>
-  )
-}
-
 function Protected({ creator = false, children }) {
   const { user, loading, error, initialize } = useAuth()
   if (loading) return <div className="container interior"><Busy label="Checking sign-in…" /></div>
   if (error) return <div className="container interior"><Notice>{error} <button type="button" className="text-button" onClick={initialize}>Try again</button></Notice></div>
-  if (!user) return <Navigate to="/sign-in" replace />
+  if (!user) return <Navigate to={creator ? "/creator/sign-in" : "/attendee/sign-in"} replace />
   if (creator && user.role !== 'creator') return <Navigate to="/dashboard" replace />
   if (!creator && user.role === 'creator') return <Navigate to="/creator" replace />
   return children
@@ -134,7 +81,12 @@ function App() {
       <Routes>
         <Route path="/" element={<Catalog />} />
         <Route path="/sessions/:id" element={<DetailRoute />} />
-        <Route path="/sign-in" element={<SignIn />} />
+        <Route path="/sign-in" element={<AuthChoose action="sign-in" />} />
+        <Route path="/sign-up" element={<AuthChoose action="sign-up" />} />
+        <Route path="/attendee/sign-in" element={<AuthPortal key="attendee-sign-in" portal="attendee" action="sign-in" />} />
+        <Route path="/attendee/sign-up" element={<AuthPortal key="attendee-sign-up" portal="attendee" action="sign-up" />} />
+        <Route path="/creator/sign-in" element={<AuthPortal key="creator-sign-in" portal="creator" action="sign-in" />} />
+        <Route path="/creator/sign-up" element={<AuthPortal key="creator-sign-up" portal="creator" action="sign-up" />} />
         <Route path="/dashboard" element={<Protected><Dashboard /></Protected>} />
         <Route path="/creator" element={<Protected creator><Dashboard /></Protected>} />
         <Route path="/creator/sessions/new" element={<Protected creator><SessionEditor /></Protected>} />

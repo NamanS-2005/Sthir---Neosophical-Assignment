@@ -152,6 +152,19 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 24px 0; }
 .auth-content h1 { margin: 12px 0; font-size: clamp(2.2rem, 5vw, 3.45rem); }
 .auth-content h2 { font-family: inherit; font-size: 1rem; letter-spacing: normal; font-weight: 750; margin-bottom: 10px; }
 .demo-options { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 16px; }
+.provider-unavailable p { font-size: .85rem; margin: 8px 0 0; }
+.account-actions { display: grid; gap: 10px; }
+.header-sign-up { color: var(--green); font-size: .88rem; font-weight: 720; white-space: nowrap; padding: 8px 4px; }
+.header-sign-up:hover { text-decoration: underline; }
+.portal-choice { width: 100%; justify-content: flex-start; padding: 13px; text-align: left; }
+.portal-choice span { flex: 1; }
+.portal-choice small { display: block; color: var(--muted); font-weight: 500; margin-top: 3px; }
+.auth-alternate { margin: 16px 0 0; font-size: .89rem; color: var(--muted); }
+.auth-role-line { margin: 10px 0 0; font-size: .85rem; }
+.demo-account, .profile-account { font-size: .86rem; }
+.demo-account { margin-top: 6px; }
+.profile-account { margin: 10px 0 0; }
+.payment-note { font-size: .85rem; margin: 8px 0 0; }
 .demo-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .demo-buttons .button { flex: 1; }
 .avatar { display: inline-grid; place-items: center; width: 36px; height: 36px; overflow: hidden; background: var(--pale); color: var(--green); border-radius: 50%; font-weight: 800; font-size: .76rem; }
@@ -227,6 +240,7 @@ td small { display: block; color: var(--muted); margin-top: 3px; }
   .header-inner nav a:first-child:not(:only-child) { display: none; }
   .header-actions { gap: 4px; }
   .sign-in { min-height: 36px; padding: 7px 9px; }
+  .header-sign-up { font-size: .78rem; }
   .sign-in svg { display: none; }
   .home { padding-top: 14px; }
   .hero { min-height: 387px; border-radius: 13px; background-position: 58% center; }

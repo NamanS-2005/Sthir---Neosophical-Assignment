@@ -16,6 +16,7 @@ urlpatterns = [
     path("sessions/<int:pk>/book/", views.book),
     path("bookings/", views.MyBookings.as_view()),
     path("bookings/<int:pk>/checkout/", views.resume_checkout),
+    path("bookings/<int:pk>/payment-status/", views.payment_status),
     path("creator/sessions/", views.CreatorSessions.as_view()),
     path("creator/sessions/<int:pk>/", views.CreatorSession.as_view()),
     path("creator/bookings/", views.CreatorBookings.as_view()),

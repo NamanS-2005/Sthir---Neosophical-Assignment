@@ -6,4 +6,3 @@ gunicorn==23.0.0
 requests==2.33.0
 Pillow==12.2.0
 minio==7.2.20
-stripe==13.2.0
