@@ -2,6 +2,8 @@
 
 Sthir is a sessions marketplace for live meditation, breathwork, movement, and sound sessions. Visitors can search the catalog and see session details. Attendees can reserve a spot and manage their profile. Creators can publish, edit, and archive their own sessions and see who booked them.
 
+![Sthir's public catalog with category filters, search, and upcoming sessions](docs/screenshots/catalog.jpg)
+
 ## Run locally
 
 You’ll need Docker Desktop or Docker Engine with Docker Compose. Clone the repository using its GitHub URL and open the checkout:
@@ -92,5 +94,17 @@ docker compose exec backend python manage.py test marketplace
 ```
 
 The backend suite covers creator ownership, CRUD, duplicate and concurrent reservations, dashboard visibility, profile restrictions, upload validation, rate limits, CSRF and refresh rotation, role-specific OAuth signup and sign-in with mocked GitHub responses, and Razorpay payment verification and webhook signatures.
+
+## Screenshots
+
+### Role-based sign-up
+
+![Sthir's sign-up page with separate attendee and creator options](docs/screenshots/role-signup.jpg)
+
+### Dashboards
+
+| Creator sessions | Attendee bookings |
+| --- | --- |
+| ![Creator dashboard with session details and edit and archive controls](docs/screenshots/creator-dashboard.jpg) | ![Attendee dashboard with active and past booking tabs and confirmed reservations](docs/screenshots/attendee-bookings.jpg) |
 
 The hero and category photography are original assets made with the built-in ImageGen tool and saved under `frontend/public/images/`. See [asset prompts](frontend/ASSETS.md).
