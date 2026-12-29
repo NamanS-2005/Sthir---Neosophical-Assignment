@@ -7,7 +7,7 @@ Sthir is a sessions marketplace for live meditation, breathwork, movement, and s
 You’ll need Docker Desktop or Docker Engine with Docker Compose. Clone the repository using its GitHub URL and open the checkout:
 
 ```sh
-git clone <repository-url> sthir
+git clone https://github.com/NamanS-2005/Sthir---Neosophical-Assignment.git sthir
 cd sthir
 ```
 
